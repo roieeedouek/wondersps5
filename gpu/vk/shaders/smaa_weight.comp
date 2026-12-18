@@ -1,0 +1,72 @@
+#version 450
+// SMAA 1x Ultra, by Jorge Jimenez et al. See smaa_reference/LICENSE.txt.
+layout(local_size_x = 8, local_size_y = 8) in;
+#extension GL_GOOGLE_include_directive : require
+
+layout(binding = 0) uniform sampler2D edges;
+layout(binding = 1, rgba8) uniform writeonly image2D weights;
+layout(std430, binding = 2) readonly restrict buffer SmaaTables {
+    uint words[];
+} tables;
+
+// The immutable lookup textures are packed into one storage buffer. Use the
+// reference textures' UNORM decoding and bilinear clamp-to-edge sampling.
+const ivec2 area_size = ivec2(160, 560);
+const ivec2 search_size = ivec2(64, 16);
+const int search_start = area_size.x * area_size.y / 2;
+
+vec2 area_texel(ivec2 point) {
+    ivec2 pixel = clamp(point, ivec2(0), area_size - 1);
+    int index = pixel.y * area_size.x + pixel.x;
+    vec4 decoded = unpackUnorm4x8(tables.words[index / 2]);
+    return (index & 1) == 0 ? decoded.rg : decoded.ba;
+}
+
+float search_texel(ivec2 point) {
+    ivec2 pixel = clamp(point, ivec2(0), search_size - 1);
+    int index = pixel.y * search_size.x + pixel.x;
+    return unpackUnorm4x8(tables.words[search_start + index / 4])[index & 3];
+}
+
+vec2 sample_area(vec2 uv) {
+    vec2 point = uv * vec2(area_size) - 0.5;
+    ivec2 base = ivec2(floor(point));
+    vec2 t = fract(point);
+    return mix(mix(area_texel(base), area_texel(base + ivec2(1, 0)), t.x),
+               mix(area_texel(base + ivec2(0, 1)), area_texel(base + ivec2(1)), t.x), t.y);
+}
+
+float sample_search(vec2 uv) {
+    vec2 point = uv * vec2(search_size) - 0.5;
+    ivec2 base = ivec2(floor(point));
+    vec2 t = fract(point);
+    return mix(mix(search_texel(base), search_texel(base + ivec2(1, 0)), t.x),
+               mix(search_texel(base + ivec2(0, 1)), search_texel(base + ivec2(1)), t.x), t.y);
+}
+
+vec4 metrics;
+#define SMAA_GLSL_4
+#define SMAA_GLSL_COMPUTE
+#define SMAA_PRESET_ULTRA
+#define SMAA_RT_METRICS metrics
+#define SMAA_SAMPLE_AREA(tex, uv) sample_area(uv)
+#define SMAA_SAMPLE_SEARCH(tex, uv) sample_search(uv)
+#include "smaa_reference/SMAA.hlsl"
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(weights);
+    if (any(greaterThanEqual(pixel, size))) return;
+
+    vec4 result = vec4(0.0);
+    if (any(greaterThan(texelFetch(edges, pixel, 0).rg, vec2(0.0)))) {
+        metrics = vec4(1.0 / vec2(size), vec2(size));
+        vec2 uv = (vec2(pixel) + 0.5) * metrics.xy;
+        vec2 pixel_coord;
+        vec4 offsets[3];
+        SMAABlendingWeightCalculationVS(uv, pixel_coord, offsets);
+        // The reference's sampler parameters for the tables are unused by the buffer macros.
+        result = SMAABlendingWeightCalculationPS(uv, pixel_coord, offsets, edges, edges, edges, vec4(0.0));
+    }
+    imageStore(weights, pixel, result);
+}

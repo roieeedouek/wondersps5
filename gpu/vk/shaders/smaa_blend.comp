@@ -1,0 +1,34 @@
+#version 450
+// SMAA 1x neighbourhood blending (Jimenez et al.).
+// Adapted from SuperWonders 9f13bc9, MIT, Copyright (c) 2026 BelmanteGu.
+// See third_party/superwonders/LICENSE.txt.
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(binding = 0) uniform sampler2D scene;
+layout(binding = 1) uniform sampler2D weights;
+layout(binding = 2, rgba16f) uniform writeonly image2D output_scene;
+
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(output_scene);
+    if (any(greaterThanEqual(pixel, size))) return;
+
+    const ivec2 x = ivec2(1, 0), y = ivec2(0, 1);
+    vec4 current = texelFetch(weights, pixel, 0);
+    vec2 horizontal = vec2(current.b, pixel.x + 1 < size.x ? texelFetch(weights, pixel + x, 0).a : 0.0);
+    vec2 vertical = vec2(current.r, pixel.y + 1 < size.y ? texelFetch(weights, pixel + y, 0).g : 0.0);
+    bool across_x = max(horizontal.x, horizontal.y) > max(vertical.x, vertical.y);
+    vec2 blend = across_x ? horizontal : vertical;
+    float total = blend.x + blend.y;
+    vec4 colour = texelFetch(scene, pixel, 0);
+
+    // Evaluate the reference's two bilinear samples with exact texel reads. Keep flat pixels
+    // exact, blend in linear light, and retain the centre alpha used by the game.
+    if (total > 0.0) {
+        ivec2 axis = across_x ? x : y;
+        vec3 before = texelFetch(scene, max(pixel - axis, ivec2(0)), 0).rgb;
+        vec3 after = texelFetch(scene, min(pixel + axis, size - 1), 0).rgb;
+        colour.rgb = (blend.x * mix(colour.rgb, before, blend.x) + blend.y * mix(colour.rgb, after, blend.y)) / total;
+    }
+    imageStore(output_scene, pixel, colour);
+}
