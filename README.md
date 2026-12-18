@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/branding/wondersps5-banner.png" alt="WondersPS5 — Native PS5 Recompilation • 4K 120 FPS • VRR" width="100%" />
+</p>
+
 # WondersPS5
 
 Native PlayStation 5 static recompilation of **Super Mario Bros. Wonder — Nintendo Switch 2 Edition** (`+ Meetup in Bellabel Park`, Title ID `PPSA99201`), built on the Wondershot / Longshot AArch64-to-x86-64 static recompiler and RADV Vulkan 1.4 backend.
